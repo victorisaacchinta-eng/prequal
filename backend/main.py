@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # must run before memory/llm read their env vars
 
-from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi import FastAPI, HTTPException, Query  # noqa: E402
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
@@ -83,7 +83,7 @@ async def memory_reset():
 
 
 @app.get("/api/memory/log")
-def memory_log(limit: int = 50):
+def memory_log(limit: int = Query(50, ge=1, le=200)):  # le matches the event deque's maxlen
     return {"events": mem.events(limit)}
 
 
