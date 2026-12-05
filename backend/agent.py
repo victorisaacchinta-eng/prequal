@@ -266,10 +266,13 @@ def retain_review(question: dict, final_text: str, reason: str | None) -> None:
                f"to the question \"{question['text']}\": {final_text}")
     if reason:
         content += f" Reviewer's note: {reason}"
+    reviewed_at = datetime.utcnow()
+    # The review time goes in the payload so a queued retry is dated to the review, not the flush.
     payload = dict(content=content, context=f"reviewer correction for {question['client']}",
-                   tags=["review", f"pq:{question.get('questionnaire_slug') or 'unknown'}"])
+                   tags=["review", f"pq:{question.get('questionnaire_slug') or 'unknown'}"],
+                   timestamp=reviewed_at.isoformat())
     try:
-        m.retain(content, context=payload["context"], timestamp=datetime.utcnow(), tags=payload["tags"])
+        m.retain(content, context=payload["context"], timestamp=reviewed_at, tags=payload["tags"])
     except Exception as exc:
         log.warning("retain failed, queued for retry: %s", exc)
         db.queue_retain(payload)
@@ -283,7 +286,9 @@ def flush_pending_retains() -> int:
     done = 0
     for p in items:
         try:
-            m.retain(p["content"], context=p.get("context"), timestamp=datetime.utcnow(), tags=p.get("tags"))
+            # Rows queued before the payload carried a timestamp fall back to now.
+            ts = datetime.fromisoformat(p["timestamp"]) if p.get("timestamp") else datetime.utcnow()
+            m.retain(p["content"], context=p.get("context"), timestamp=ts, tags=p.get("tags"))
             done += 1
         except Exception:
             db.queue_retain(p)
