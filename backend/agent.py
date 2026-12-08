@@ -28,6 +28,21 @@ CLAIM_GUARDS = [
 ]
 COMMON_NOUNS = {"environment", "quality", "safety", "solvency", "insurance", "company", "bank", "audited"}
 NEGATION = re.compile(r"\b(not|no|never|without|neither|nor|don't|do not|does not|are not|is not)\b", re.I)
+SENTENCE_END = re.compile(r"[.;!?\n]")
+
+
+def _claims_positively(pattern: re.Pattern, text: str) -> bool:
+    """True if any mention of the pattern is not negated earlier in its own sentence.
+
+    A negation elsewhere in the draft ("...and have not had a single incident") does not
+    cancel a claim; only one between the sentence start and the mention does.
+    """
+    for m in pattern.finditer(text):
+        ends = list(SENTENCE_END.finditer(text, 0, m.start()))
+        start = ends[-1].end() if ends else 0
+        if not NEGATION.search(text, start, m.start()):
+            return True
+    return False
 
 
 def _company_name(cache: dict) -> str:
@@ -149,7 +164,7 @@ def apply_guardrails(q: dict, draft: llm.DraftResult, evidence: list[dict], cach
     docs = cache.get("documents") or {}
     text = draft.text or ""
     for pattern, key, label in CLAIM_GUARDS:
-        if pattern.search(text) and not NEGATION.search(text):
+        if _claims_positively(pattern, text):
             doc = docs.get(key)
             if doc and doc["status"] != "on_file":
                 status = "needs_review"
