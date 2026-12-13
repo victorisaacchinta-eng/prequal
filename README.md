@@ -176,6 +176,9 @@ work and as a demo fallback, not as a benchmark.
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Primary drafting model |
 | `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Used after rate limits or server errors |
 | `PREQUAL_MOCK` | `0` | `1` runs without keys |
+| `PREQUAL_DB` | `prequal.db` in the repo root | SQLite file for questionnaires, answers and queued retains |
+| `PREQUAL_DATA` | `data/` in the repo root | Folder the seed company data is ingested from |
+| `LOG_LEVEL` | `INFO` | Backend log level |
 
 </details>
 
