@@ -276,7 +276,6 @@ def brief_for(qid: int) -> str:
 
 def retain_review(question: dict, final_text: str, reason: str | None) -> None:
     """The learning loop: a reviewer's correction becomes a memory."""
-    m = mem.get_memory()
     content = (f"Reviewer-approved answer on the {question['client']} questionnaire ({question['questionnaire_title']}) "
                f"to the question \"{question['text']}\": {final_text}")
     if reason:
@@ -287,6 +286,8 @@ def retain_review(question: dict, final_text: str, reason: str | None) -> None:
                    tags=["review", f"pq:{question.get('questionnaire_slug') or 'unknown'}"],
                    timestamp=reviewed_at.isoformat())
     try:
+        # get_memory() can raise too (no API key), so it sits inside the try and the answer is still queued.
+        m = mem.get_memory()
         m.retain(content, context=payload["context"], timestamp=reviewed_at, tags=payload["tags"])
     except Exception as exc:
         log.warning("retain failed, queued for retry: %s", exc)
@@ -297,7 +298,13 @@ def flush_pending_retains() -> int:
     items = db.pop_pending_retains()
     if not items:
         return 0
-    m = mem.get_memory()
+    try:
+        m = mem.get_memory()
+    except Exception:
+        # The rows are already popped: put them back before failing so nothing is lost.
+        for p in items:
+            db.queue_retain(p)
+        raise
     done = 0
     for p in items:
         try:
