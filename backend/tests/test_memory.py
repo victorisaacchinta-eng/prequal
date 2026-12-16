@@ -69,3 +69,27 @@ def test_retry_of_old_row_without_timestamp_uses_now(monkeypatch):
     before = datetime.utcnow()
     assert agent.flush_pending_retains() == 1
     assert before <= up.calls[0] <= datetime.utcnow()
+
+
+def _no_memory():
+    raise RuntimeError("HINDSIGHT_API_KEY is not set.")
+
+
+def test_review_is_queued_when_memory_client_cannot_be_created(monkeypatch):
+    queue = []
+    monkeypatch.setattr(agent.db, "queue_retain", queue.append)
+    monkeypatch.setattr(agent.mem, "get_memory", _no_memory)
+    agent.retain_review(_question(), "Rs 4.2 crore", "audited figure")
+    assert len(queue) == 1
+    assert "Rs 4.2 crore" in queue[0]["content"]
+
+
+def test_flush_puts_rows_back_when_memory_client_cannot_be_created(monkeypatch):
+    rows = [{"content": "a", "tags": ["review"]}, {"content": "b", "tags": ["review"]}]
+    queue = []
+    monkeypatch.setattr(agent.db, "pop_pending_retains", lambda: list(rows))
+    monkeypatch.setattr(agent.db, "queue_retain", queue.append)
+    monkeypatch.setattr(agent.mem, "get_memory", _no_memory)
+    with pytest.raises(RuntimeError):
+        agent.flush_pending_retains()
+    assert queue == rows
