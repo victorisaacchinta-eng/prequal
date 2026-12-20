@@ -155,9 +155,10 @@ def _call_model(model: str, messages: list[dict]):
     """One chat completion with backoff on rate limits and server errors."""
     from groq import APIConnectionError, APIStatusError, RateLimitError
 
+    attempts = 3
     delay = 1.5
     last_exc = None
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
             return _groq().chat.completions.create(
                 model=model,
@@ -178,8 +179,9 @@ def _call_model(model: str, messages: list[dict]):
         except APIConnectionError as exc:
             last_exc = exc
             log.warning("%s connection error (attempt %d)", model, attempt + 1)
-        time.sleep(delay)
-        delay *= 2
+        if attempt < attempts - 1:  # no point waiting after the last try
+            time.sleep(delay)
+            delay *= 2
     raise last_exc
 
 
