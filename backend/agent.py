@@ -28,17 +28,19 @@ CLAIM_GUARDS = [
 ]
 COMMON_NOUNS = {"environment", "quality", "safety", "solvency", "insurance", "company", "bank", "audited"}
 NEGATION = re.compile(r"\b(not|no|never|without|neither|nor|don't|do not|does not|are not|is not)\b", re.I)
-SENTENCE_END = re.compile(r"[.;!?\n]")
+# Contrastive words start a new claim, so "We do not hold X, but we hold Y" asserts Y.
+# Commas do not: "We do not hold X, Y or Z" negates all three. Neither does "are not, however, Y".
+CLAUSE_BREAK = re.compile(r"[.;!?\n]|\b(?:but|although|though)\b|(?<!\bnot, )\bhowever\b", re.I)
 
 
 def _claims_positively(pattern: re.Pattern, text: str) -> bool:
-    """True if any mention of the pattern is not negated earlier in its own sentence.
+    """True if any mention of the pattern is not negated earlier in its own clause.
 
     A negation elsewhere in the draft ("...and have not had a single incident") does not
-    cancel a claim; only one between the sentence start and the mention does.
+    cancel a claim; only one between the clause start and the mention does.
     """
     for m in pattern.finditer(text):
-        ends = list(SENTENCE_END.finditer(text, 0, m.start()))
+        ends = list(CLAUSE_BREAK.finditer(text, 0, m.start()))
         start = ends[-1].end() if ends else 0
         if not NEGATION.search(text, start, m.start()):
             return True
