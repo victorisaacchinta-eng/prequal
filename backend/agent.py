@@ -241,19 +241,25 @@ def run_questionnaire(qid: int):
     todo = [q for q in qn["questions"] if q["status"] != "approved"]
     total = len(todo)
     counts = {"auto": 0, "needs_review": 0, "gap": 0}
-    for i, q in enumerate(todo, 1):
-        q = dict(q, client=qn["client"], client_type=qn.get("client_type"), questionnaire_title=qn["title"])
-        try:
-            r = answer_question(q, cache)
-        except Exception as exc:
-            log.exception("answering question %s failed", q["id"])
-            r = dict(draft_text=None, status="needs_review", confidence=None, source="error",
-                     evidence={"items": [], "timeline": []}, agent_note=f"unexpected error: {type(exc).__name__}: {exc}")
-        db.write_draft(q["id"], **r)
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-        yield {"event": "answer", "i": i, "total": total, "question_id": q["id"], "ordinal": q["ordinal"],
-               "status": r["status"], "confidence": r.get("confidence"), "source": r.get("source")}
-    db.set_status(qid, "reviewed" if total == 0 else "drafted")
+    finished = False
+    try:
+        for i, q in enumerate(todo, 1):
+            q = dict(q, client=qn["client"], client_type=qn.get("client_type"), questionnaire_title=qn["title"])
+            try:
+                r = answer_question(q, cache)
+            except Exception as exc:
+                log.exception("answering question %s failed", q["id"])
+                r = dict(draft_text=None, status="needs_review", confidence=None, source="error",
+                         evidence={"items": [], "timeline": []},
+                         agent_note=f"unexpected error: {type(exc).__name__}: {exc}")
+            db.write_draft(q["id"], **r)
+            counts[r["status"]] = counts.get(r["status"], 0) + 1
+            yield {"event": "answer", "i": i, "total": total, "question_id": q["id"], "ordinal": q["ordinal"],
+                   "status": r["status"], "confidence": r.get("confidence"), "source": r.get("source")}
+        finished = True
+    finally:
+        # a dropped stream closes the generator at a yield; never leave the questionnaire "running"
+        db.set_status(qid, ("reviewed" if total == 0 else "drafted") if finished else "partial")
     yield {"event": "done", "total": total, "counts": counts}
 
 
