@@ -35,21 +35,28 @@ class _FlakyMemory:
         self.calls.append(timestamp)
 
 
+@pytest.fixture
+def temp_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent.db, "DB_PATH", str(tmp_path / "test.db"))
+    agent.db.init_db()
+
+
+def _queued():
+    return [p for _, p in agent.db.pending_retains()]
+
+
 def _question():
     return {"client": "Acme", "questionnaire_title": "Vendor PQ", "text": "Turnover?",
             "questionnaire_slug": "acme"}
 
 
-def test_retry_keeps_review_time(monkeypatch):
-    queue = []
-    monkeypatch.setattr(agent.db, "queue_retain", queue.append)
-    monkeypatch.setattr(agent.db, "pop_pending_retains", lambda: [queue.pop(0) for _ in list(queue)])
-
+def test_retry_keeps_review_time(monkeypatch, temp_db):
     down = _FlakyMemory(fail=True)
     monkeypatch.setattr(agent.mem, "get_memory", lambda: down)
     before = datetime.utcnow()
     agent.retain_review(_question(), "Rs 4.2 crore", None)
     after = datetime.utcnow()
+    queue = _queued()
     assert len(queue) == 1
     reviewed_at = datetime.fromisoformat(queue[0]["timestamp"])
     assert before <= reviewed_at <= after
@@ -58,12 +65,11 @@ def test_retry_keeps_review_time(monkeypatch):
     monkeypatch.setattr(agent.mem, "get_memory", lambda: up)
     assert agent.flush_pending_retains() == 1
     assert up.calls == [reviewed_at]
+    assert _queued() == []
 
 
-def test_retry_of_old_row_without_timestamp_uses_now(monkeypatch):
-    old_row = {"content": "x", "context": "c", "tags": ["review"]}
-    monkeypatch.setattr(agent.db, "pop_pending_retains", lambda: [old_row])
-    monkeypatch.setattr(agent.db, "queue_retain", lambda p: pytest.fail("should not requeue"))
+def test_retry_of_old_row_without_timestamp_uses_now(monkeypatch, temp_db):
+    agent.db.queue_retain({"content": "x", "context": "c", "tags": ["review"]})
     up = _FlakyMemory(fail=False)
     monkeypatch.setattr(agent.mem, "get_memory", lambda: up)
     before = datetime.utcnow()
@@ -84,12 +90,33 @@ def test_review_is_queued_when_memory_client_cannot_be_created(monkeypatch):
     assert "Rs 4.2 crore" in queue[0]["content"]
 
 
-def test_flush_puts_rows_back_when_memory_client_cannot_be_created(monkeypatch):
+def test_flush_keeps_rows_when_memory_client_cannot_be_created(monkeypatch, temp_db):
     rows = [{"content": "a", "tags": ["review"]}, {"content": "b", "tags": ["review"]}]
-    queue = []
-    monkeypatch.setattr(agent.db, "pop_pending_retains", lambda: list(rows))
-    monkeypatch.setattr(agent.db, "queue_retain", queue.append)
+    for row in rows:
+        agent.db.queue_retain(row)
     monkeypatch.setattr(agent.mem, "get_memory", _no_memory)
     with pytest.raises(RuntimeError):
         agent.flush_pending_retains()
-    assert queue == rows
+    assert _queued() == rows
+
+
+class _Killed(BaseException):
+    """Stands in for the process dying: the flush loop's `except Exception` does not catch it."""
+
+
+@pytest.mark.parametrize("error, left", [(RuntimeError, ["b"]), (_Killed, ["b", "c"])])
+def test_flush_only_drops_rows_that_were_sent(monkeypatch, temp_db, error, left):
+    class FailsOnB(_FlakyMemory):
+        def retain(self, content, **kwargs):
+            if content == "b":
+                raise error("stopped at b")
+
+    for content in "abc":
+        agent.db.queue_retain({"content": content})
+    monkeypatch.setattr(agent.mem, "get_memory", lambda: FailsOnB(fail=False))
+    if error is _Killed:
+        with pytest.raises(_Killed):
+            agent.flush_pending_retains()
+    else:
+        assert agent.flush_pending_retains() == 2
+    assert [p["content"] for p in _queued()] == left

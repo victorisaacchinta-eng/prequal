@@ -246,8 +246,12 @@ def queue_retain(payload: dict) -> None:
         conn.execute("INSERT INTO pending_retain (payload_json, created_at) VALUES (?, ?)", (json.dumps(payload), now_iso()))
 
 
-def pop_pending_retains() -> list[dict]:
+def pending_retains() -> list[tuple[int, dict]]:
     with tx() as conn:
         rows = conn.execute("SELECT id, payload_json FROM pending_retain ORDER BY id").fetchall()
-        conn.execute("DELETE FROM pending_retain")
-        return [json.loads(r["payload_json"]) for r in rows]
+        return [(r["id"], json.loads(r["payload_json"])) for r in rows]
+
+
+def delete_pending_retain(row_id: int) -> None:
+    with tx() as conn:
+        conn.execute("DELETE FROM pending_retain WHERE id = ?", (row_id,))
