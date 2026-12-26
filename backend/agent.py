@@ -7,6 +7,7 @@ The guardrails run after the model and have the final say.
 
 import logging
 import re
+import threading
 from datetime import datetime
 
 from . import db
@@ -15,6 +16,7 @@ from . import memory as mem
 from .ingest import load_cache
 
 log = logging.getLogger("prequal.agent")
+_flush_lock = threading.Lock()
 
 CONFIDENCE_AUTO = 0.7
 EVIDENCE_FOR_MODEL = 8
@@ -303,23 +305,21 @@ def retain_review(question: dict, final_text: str, reason: str | None) -> None:
 
 
 def flush_pending_retains() -> int:
-    items = db.pop_pending_retains()
-    if not items:
-        return 0
-    try:
+    """Retry queued retains. A row leaves the queue only after its own retain succeeds, so a crash loses nothing."""
+    with _flush_lock:  # rows stay queued while being sent, so two flushes at once would send them twice
+        items = db.pending_retains()
+        if not items:
+            return 0
         m = mem.get_memory()
-    except Exception:
-        # The rows are already popped: put them back before failing so nothing is lost.
-        for p in items:
-            db.queue_retain(p)
-        raise
-    done = 0
-    for p in items:
-        try:
-            # Rows queued before the payload carried a timestamp fall back to now.
-            ts = datetime.fromisoformat(p["timestamp"]) if p.get("timestamp") else datetime.utcnow()
-            m.retain(p["content"], context=p.get("context"), timestamp=ts, tags=p.get("tags"))
+        done = 0
+        for row_id, p in items:
+            try:
+                # Rows queued before the payload carried a timestamp fall back to now.
+                ts = datetime.fromisoformat(p["timestamp"]) if p.get("timestamp") else datetime.utcnow()
+                m.retain(p["content"], context=p.get("context"), timestamp=ts, tags=p.get("tags"))
+            except Exception as exc:
+                log.warning("queued retain %s failed again, kept for the next flush: %s", row_id, exc)
+                continue
+            db.delete_pending_retain(row_id)
             done += 1
-        except Exception:
-            db.queue_retain(p)
-    return done
+        return done
