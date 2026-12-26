@@ -123,7 +123,10 @@ async def memory_retain(body: RetainBody):
 
 @app.post("/api/memory/flush")
 async def memory_flush():
-    n = await run_in_threadpool(agent.flush_pending_retains)
+    try:
+        n = await run_in_threadpool(agent.flush_pending_retains)
+    except Exception as exc:
+        raise HTTPException(502, f"flush failed: {type(exc).__name__}: {exc}")
     return {"ok": True, "retried": n}
 
 

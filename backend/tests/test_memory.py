@@ -100,6 +100,15 @@ def test_flush_keeps_rows_when_memory_client_cannot_be_created(monkeypatch, temp
     assert _queued() == rows
 
 
+def test_flush_route_says_why_it_failed(monkeypatch, temp_db):
+    agent.db.queue_retain({"content": "a"})
+    monkeypatch.setattr(agent.mem, "get_memory", _no_memory)
+    resp = TestClient(main.app, raise_server_exceptions=False).post("/api/memory/flush")
+    assert resp.status_code == 502
+    assert "HINDSIGHT_API_KEY is not set" in resp.json()["detail"]
+    assert len(_queued()) == 1
+
+
 class _Killed(BaseException):
     """Stands in for the process dying: the flush loop's `except Exception` does not catch it."""
 
